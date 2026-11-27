@@ -13,7 +13,7 @@ for(const file of files) hash.update(await readFile('dist/'+file));
 const cache='inkline-'+hash.digest('hex').slice(0,16);
 await writeFile('dist/sw.js',`const name=${JSON.stringify(cache)};
 const assets=${JSON.stringify(files.map(f=>'/'+f))};
-self.addEventListener('install',e=>e.waitUntil(caches.open(name).then(c=>c.addAll(assets))));
+self.addEventListener('install',e=>e.waitUntil(caches.open(name).then(c=>c.addAll(assets.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('inkline-')&&k!==name).map(k=>caches.delete(k)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;
