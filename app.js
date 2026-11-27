@@ -27,7 +27,7 @@ function sample(){
 }
 function App(){
  const [src,setSrc]=useState(()=>({canvas:sample(),name:'Peonia · esempio'}));
- const [mode,M]=useState('line'),[detail,D]=useState(55),[weight,W]=useState(1),[mirror,F]=useState(false);
+ const [mode,M]=useState('line'),[detail,D]=useState(55),[weight,W]=useState(3),[mirror,F]=useState(false);
  const [view,V]=useState('Stencil'),[result,R]=useState(null),[msg,E]=useState(''),[offline,O]=useState(false),[drag,G]=useState(false),[loading,L]=useState(false);
  const file=useRef(),display=useRef(),serial=useRef(0);
  const [regions,setRegions]=useState([]),[selecting,select]=useState(false);
@@ -71,7 +71,28 @@ function App(){
   drawSelection();
  }
  function cancel(e){if(gesture.current?.id===e.pointerId){gesture.current=null;drawSelection();}}
- const selected=React.useMemo(()=>{
+ const [erasing,erase]=useState(false),[size,brush]=useState(24),[strokes,edit]=useState([]);
+ const active=useRef(null);
+ function wipe(g,s){
+  g.fillStyle=g.strokeStyle='white';g.lineWidth=s.width;g.lineCap=g.lineJoin='round';
+  const [x,y]=s.points[0];g.beginPath();g.arc(x,y,s.width/2,0,2*Math.PI);g.fill();
+  g.beginPath();g.moveTo(x,y);for(const p of s.points)g.lineTo(...p);g.stroke();
+ }
+ function rubber(e){
+  const el=e.currentTarget;
+  if(e.type==='pointerdown'){
+   if(active.current||e.button!==0)return;
+   el.setPointerCapture(e.pointerId);active.current={id:e.pointerId,width:size,points:[]};
+  }
+  const s=active.current;if(!s||s.id!==e.pointerId)return;
+  const p=point(e),last=s.points.at(-1)||p;s.points.push(p);
+  const g=el.getContext('2d');g.save();if(mirror){g.translate(el.width,0);g.scale(-1,1);}
+  wipe(g,{width:s.width,points:[last,p]});g.restore();
+  if(e.type==='pointerup'){active.current=null;edit(prev=>[...prev,s]);}
+ }
+ function resetBrush(){active.current=null;const c=overlay.current;if(c)c.getContext('2d').clearRect(0,0,c.width,c.height);}
+ useEffect(()=>{if(erasing)resetBrush();},[strokes,erasing,mirror]);
+ const masked=React.useMemo(()=>{
   if(result?.src!==src)return null;
   if(!regions.length)return result.canvas;
   const c=document.createElement('canvas');c.width=src.canvas.width;c.height=src.canvas.height;
@@ -79,6 +100,12 @@ function App(){
   for(const path of regions){g.save();trace(g,path);g.clip('evenodd');g.drawImage(result.canvas,0,0);g.restore();}
   return c;
  },[result,src,regions]);
+ const selected=React.useMemo(()=>{
+  if(!masked||!strokes.length)return masked;
+  const c=document.createElement('canvas');paint(c,masked,false);
+  for(const stroke of strokes)wipe(c.getContext('2d'),stroke);
+  return c;
+ },[masked,strokes]);
  const settingsKey=[mode,detail,weight].join('-');
  const ready=result?.src===src&&result.key===settingsKey&&!loading;
  useEffect(()=>{if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>O(true)).catch(()=>O(false));},[]);
@@ -88,7 +115,7 @@ function App(){
    const c=src.canvas,pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
    worker.onmessage=({data})=>{const out=document.createElement('canvas');out.width=c.width;out.height=c.height;out.getContext('2d').putImageData(new ImageData(data,c.width,c.height),0,0);R({canvas:out,key:settingsKey,src});worker.terminate();};
    worker.onerror=()=>E('Elaborazione interrotta. Prova una foto più piccola.');
-   worker.postMessage({pixels,w:c.width,h:c.height,settings:{mode,detail,weight}},[pixels.buffer]);}
+   worker.postMessage({pixels,w:c.width,h:c.height,settings:{mode,detail,weight:[.35,.65,1,1.25,1.5,1.75,2,2.35,2.7,3.1,3.55,4][weight-1]}},[pixels.buffer]);}
    catch{E('Impossibile elaborare la foto in questo browser.');}
   },100);return()=>{clearTimeout(timer);worker?.terminate();};
  },[src,mode,detail,weight]);
@@ -100,7 +127,7 @@ function App(){
    const s=Math.min(1,2048/Math.max(im.width,im.height)),c=document.createElement('canvas');
    c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));
    const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);
-   gesture.current=null;setRegions([]);select(false);setSrc({canvas:c,name:f.name});V('Stencil');
+   resetBrush();edit([]);erase(false);gesture.current=null;setRegions([]);select(false);setSrc({canvas:c,name:f.name});V('Stencil');
   }catch{if(id===serial.current)E('Foto illeggibile. Scegli un file JPG, PNG o WebP.');}
   finally{URL.revokeObjectURL(url);if(id===serial.current)L(false);}
  }
@@ -112,13 +139,13 @@ function App(){
  h('main',null,h('div',{className:'intro'},h('div',null,h('h1',null,'Studio stencil'),h('p',null,'Dalla fotografia al disegno da trasferire.')),btn('↑  Importa foto',()=>file.current.click(),{className:'dark'})),
  h('input',{ref:file,type:'file',accept:'image/*',hidden:true,onChange:e=>{open(e.target.files[0]);e.target.value='';}}),
  h('div',{className:'layout'},h('section',{className:'preview',onDragOver:e=>{e.preventDefault();G(true);},onDragLeave:()=>G(false),onDrop:e=>{e.preventDefault();G(false);open(e.dataTransfer.files[0]);}},
- h('div',{className:'bar'},h('b',null,'Anteprima'),h('div',{className:'tabs'},...['Originale','Overlay','Stencil'].map(t=>btn(t,()=>{select(false);V(t)},{key:t,'aria-pressed':!selecting&&view===t})))),
- h('div',{className:'board'+(drag?' dragging':'')},h('canvas',{ref:display,'aria-label':'Anteprima '+view}),selecting&&h('canvas',{ref:overlay,width:src.canvas.width,height:src.canvas.height,className:'lasso',onPointerDown:begin,onPointerMove:move,onPointerUp:finish,onPointerCancel:cancel,onLostPointerCapture:cancel,'aria-label':'Disegna una zona sulla foto'}),drag&&h('strong',null,'Rilascia la foto')),
- h('div',{className:'region-tools'},btn(selecting?'Fine selezione':'Seleziona a mano libera',()=>{gesture.current=null;select(!selecting);V('Stencil')},{'aria-pressed':selecting}),regions.length>0&&btn('Annulla ultima zona',()=>setRegions(regions.slice(0,-1))),regions.length>0&&btn('Immagine intera',()=>setRegions([])),selecting&&h('small',null,'Traccia il contorno con penna, dito o mouse. Puoi aggiungere più zone.')),
+ h('div',{className:'bar'},h('b',null,'Anteprima'),h('div',{className:'tabs'},...['Originale','Overlay','Stencil'].map(t=>btn(t,()=>{erase(false);select(false);V(t)},{key:t,'aria-pressed':!selecting&&view===t})))),
+ h('div',{className:'board'+(drag?' dragging':'')},h('canvas',{ref:display,'aria-label':'Anteprima '+view}),selecting&&h('canvas',{ref:overlay,width:src.canvas.width,height:src.canvas.height,className:'lasso',onPointerDown:begin,onPointerMove:move,onPointerUp:finish,onPointerCancel:cancel,onLostPointerCapture:cancel,'aria-label':'Disegna una zona sulla foto'}),erasing&&h('canvas',{key:'rubber',ref:overlay,width:src.canvas.width,height:src.canvas.height,className:'lasso',onPointerDown:rubber,onPointerMove:rubber,onPointerUp:rubber,onPointerCancel:resetBrush,onLostPointerCapture:()=>{if(active.current)resetBrush()},'aria-label':'Cancella tratti dello stencil'}),drag&&h('strong',null,'Rilascia la foto')),
+ h('div',{className:'region-tools'},btn(erasing?'Fine gomma':'Gomma',()=>{select(false);V('Stencil');erase(!erasing)},{disabled:!ready,'aria-pressed':erasing}),erasing&&range('Diametro gomma (px)',size,brush,2,120),strokes.length>0&&btn('Annulla gomma',()=>edit(strokes.slice(0,-1))),btn(selecting?'Fine selezione':'Seleziona a mano libera',()=>{erase(false);gesture.current=null;select(!selecting);V('Stencil')},{'aria-pressed':selecting}),regions.length>0&&btn('Annulla ultima zona',()=>setRegions(regions.slice(0,-1))),regions.length>0&&btn('Immagine intera',()=>setRegions([])),selecting&&h('small',null,'Traccia il contorno con penna, dito o mouse. Puoi aggiungere più zone.')),
  h('footer',null,h('span',null,src.name),h('span',null,src.canvas.width+' × '+src.canvas.height+' px'))),
  h('aside',null,h('h2',null,'Impostazioni'),h('h3',null,'Metodo di generazione'),
  ...modes.map(([id,title,sub],i)=>btn(h(React.Fragment,null,h('i',null,['〰','≋','◐'][i]),h('span',null,h('b',null,title),h('small',null,sub)),h('em',null,mode===id?'●':'○')),()=>M(id),{key:id,className:'mode','aria-pressed':mode===id})),
- range('Livello di dettaglio',detail,D,0,100),range('Spessore del tratto',weight,W,1,4),
+ range('Livello di dettaglio',detail,D,0,100),range('Spessore del tratto',weight,W,1,12),
  h('label',{className:'flip'},'Specchia per il transfer',h('input',{type:'checkbox',checked:mirror,onChange:e=>F(e.target.checked)})),
  btn(ready?'↓  Esporta PNG':'Elaborazione…',save,{className:'export',disabled:!ready}),msg&&h('p',{role:'alert'},msg)))));
 }

@@ -4,6 +4,17 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
  const n=w*h;
  let gray=new Float32Array(n),tmp=new Float32Array(n);
  for(let i=0;i<n;i++){const p=i*4;gray[i]=.2126*rgba[p]+.7152*rgba[p+1]+.0722*rgba[p+2];}
+ // Edge-stopping diffusion smooths low-contrast grain inside tonal regions.
+ const conductance=20+(100-detail)*.36;
+ const conduct=Float32Array.from({length:256},(_,v)=>Math.exp(-((v/conductance)**2)));
+ for(let pass=0;pass<Math.round(2+(100-detail)/14);pass++){
+  tmp.set(gray);
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+   const i=y*w+x,v=gray[i],a=gray[i-1]-v,b=gray[i+1]-v,c=gray[i-w]-v,d=gray[i+w]-v;
+   tmp[i]=v+.23*(a*conduct[Math.round(Math.abs(a))]+b*conduct[Math.round(Math.abs(b))]+c*conduct[Math.round(Math.abs(c))]+d*conduct[Math.round(Math.abs(d))]);
+  }
+  [gray,tmp]=[tmp,gray];
+ }
  const rounds=1+Math.round((100-detail)/24);
  for(let pass=0;pass<rounds;pass++){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
@@ -84,7 +95,7 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
  for(let i=0;i<n;i++)if(ridge[i])ink[i]=1;
  // Remove isolated fragments before adding tonal dashes or stroke weight.
  const seen=new Uint8Array(n);
- const minimum=Math.max(3,Math.round(Math.min(w,h)*(110-detail)/5200));
+ const minimum=Math.max(3,Math.round(Math.min(w,h)*(110-detail)/1700));
  for(let seed=0;seed<n;seed++){
   if(!ink[seed]||seen[seed])continue;
   let end=1;stack[0]=seed;seen[seed]=1;
@@ -121,12 +132,14 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
  }
  const out=new Uint8ClampedArray(n*4);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  let black=ink[y*w+x];
-  for(let dy=1-weight;!black&&dy<weight;dy++)for(let dx=1-weight;dx<weight;dx++){
-   if(dx*dx+dy*dy>(weight-1)**2||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
-   if(ink[(y+dy)*w+x+dx]){black=1;break;}
+  const radius=Math.max(0,weight-1);
+  let coverage=ink[y*w+x]?Math.min(1,weight):0;
+  const reach=Math.ceil(radius);
+  for(let dy=-reach;coverage<1&&dy<=reach;dy++)for(let dx=-reach;dx<=reach;dx++){
+   if(x+dx<0||x+dx>=w||y+dy<0||y+dy>=h||!ink[(y+dy)*w+x+dx])continue;
+   coverage=Math.max(coverage,Math.min(1,1+radius-Math.hypot(dx,dy)));
   }
-  const p=(y*w+x)*4;out[p]=out[p+1]=out[p+2]=black?0:255;out[p+3]=255;
+  const p=(y*w+x)*4;out[p]=out[p+1]=out[p+2]=Math.round(255*(1-coverage));out[p+3]=255;
  }
  return out;
 }
