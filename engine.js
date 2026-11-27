@@ -22,6 +22,16 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
   const ax=Math.abs(gx),ay=Math.abs(gy);
   step[i]=ay<ax*.414?1:ax<ay*.414?w:gx*gy>0?w+1:w-1;
  }
+ // A gradient that persists over a wider neighbourhood is more likely
+ // to describe form than grain. Sample along its normal so that nearby
+ // parallel edges contribute less than a sustained light/dark transition.
+ const span=Math.max(2,Math.min(7,Math.round(Math.min(w,h)/190)));
+ for(let y=span;y<h-span;y++)for(let x=span;x<w-span;x++){
+  const i=y*w+x,s=step[i];
+  const wider=Math.abs(gray[i+span*s]-gray[i-span*s]);
+  const support=Math.min(1,wider*7/(mag[i]+1));
+  mag[i]*=.62+.38*support;
+ }
  const mask=new Uint8Array(n),stack=new Int32Array(n);
  let top=0;
  const strong=115-detail,weak=strong*.42;
@@ -56,7 +66,7 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
   bands[i]=Math.floor(mean/spacing);
   if(!x||!y||x===w-1||y===h-1)continue;
   if(bands[i]===bands[i-1] && bands[i]===bands[i-w])continue;
-  if(Math.abs(gray[i]-mean)<=5 && !ink[i])guide[i]=1;
+  if((mode!=='line'||detail>75) && Math.abs(gray[i]-mean)<=5 && !ink[i])guide[i]=1;
  }
  // Pair the opposite flanks of narrow dark strokes. Keep the valley
  // centre as a single mark; broad dark areas retain their boundary.
@@ -72,6 +82,20 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
   }
  }
  for(let i=0;i<n;i++)if(ridge[i])ink[i]=1;
+ // Remove isolated fragments before adding tonal dashes or stroke weight.
+ const seen=new Uint8Array(n);
+ const minimum=Math.max(3,Math.round(Math.min(w,h)*(110-detail)/5200));
+ for(let seed=0;seed<n;seed++){
+  if(!ink[seed]||seen[seed])continue;
+  let end=1;stack[0]=seed;seen[seed]=1;
+  for(let head=0;head<end;head++){
+   const i=stack[head];
+   for(const offset of offsets){const j=i+offset;
+    if(ink[j]&&!seen[j]){seen[j]=1;stack[end++]=j;}
+   }
+  }
+  if(end<minimum)for(let k=0;k<end;k++)ink[stack[k]]=0;
+ }
  // Walk each guide to measure dash length along the curve, including
  // vertical and diagonal contours. Solid feature pixels always take priority.
  const moves=[1,-1,w,-w,w-1,w+1,-w-1,-w+1];

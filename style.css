@@ -36,3 +36,5 @@ footer span:first-child { min-width: 0; }
   .intro { margin-bottom: 12px; }
 }
 
+
+.board canvas.lasso{background:transparent;box-shadow:none;touch-action:none;cursor:crosshair}.region-tools{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.65rem 1rem}.region-tools button{padding:.5rem .75rem}.region-tools button[aria-pressed=true]{background:#183d2d;color:white}

@@ -30,6 +30,55 @@ function App(){
  const [mode,M]=useState('line'),[detail,D]=useState(55),[weight,W]=useState(1),[mirror,F]=useState(false);
  const [view,V]=useState('Stencil'),[result,R]=useState(null),[msg,E]=useState(''),[offline,O]=useState(false),[drag,G]=useState(false),[loading,L]=useState(false);
  const file=useRef(),display=useRef(),serial=useRef(0);
+ const [regions,setRegions]=useState([]),[selecting,select]=useState(false);
+ const overlay=useRef(), gesture=useRef(null);
+ function trace(ctx,points){
+  ctx.beginPath();ctx.moveTo(...points[0]);
+  for(let i=1;i<points.length;i++)ctx.lineTo(...points[i]);
+  ctx.closePath();
+ }
+ function drawSelection(){
+  const c=overlay.current;if(!c)return;
+  const g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);
+  if(!selecting)return;
+  g.save();if(mirror){g.translate(c.width,0);g.scale(-1,1);}
+  g.strokeStyle='#008956';g.fillStyle='rgba(15,178,113,.17)';
+  g.lineWidth=2*c.width/Math.max(1,c.getBoundingClientRect().width);
+  for(const path of [...regions,gesture.current?.points].filter(Boolean)){
+   trace(g,path);g.fill('evenodd');g.stroke();
+  }
+  g.restore();
+ }
+ useEffect(drawSelection,[regions,selecting,mirror,src]);
+ function point(e){
+  const rect=e.currentTarget.getBoundingClientRect();
+  const x=Math.min(1,Math.max(0,(e.clientX-rect.left)/rect.width));
+  return [(mirror?1-x:x)*src.canvas.width,Math.min(1,Math.max(0,(e.clientY-rect.top)/rect.height))*src.canvas.height];
+ }
+ function begin(e){
+  if(gesture.current||e.button!==0)return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  gesture.current={id:e.pointerId,points:[point(e)]};drawSelection();
+ }
+ function move(e){
+  if(gesture.current?.id!==e.pointerId)return;
+  gesture.current.points.push(point(e));drawSelection();
+ }
+ function finish(e){
+  if(gesture.current?.id!==e.pointerId)return;
+  const path=gesture.current.points;path.push(point(e));gesture.current=null;
+  if(new Set(path.map(p=>p.join(','))).size>=3)setRegions(prev=>[...prev,path]);
+  drawSelection();
+ }
+ function cancel(e){if(gesture.current?.id===e.pointerId){gesture.current=null;drawSelection();}}
+ const selected=React.useMemo(()=>{
+  if(result?.src!==src)return null;
+  if(!regions.length)return result.canvas;
+  const c=document.createElement('canvas');c.width=src.canvas.width;c.height=src.canvas.height;
+  const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);
+  for(const path of regions){g.save();trace(g,path);g.clip('evenodd');g.drawImage(result.canvas,0,0);g.restore();}
+  return c;
+ },[result,src,regions]);
  const settingsKey=[mode,detail,weight].join('-');
  const ready=result?.src===src&&result.key===settingsKey&&!loading;
  useEffect(()=>{if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>O(true)).catch(()=>O(false));},[]);
@@ -44,18 +93,18 @@ function App(){
   },100);return()=>{clearTimeout(timer);worker?.terminate();};
  },[src,mode,detail,weight]);
  function paint(c,source,flip){c.width=source.width;c.height=source.height;const g=c.getContext('2d');if(flip){g.translate(c.width,0);g.scale(-1,1);}g.drawImage(source,0,0);}
- useEffect(()=>{const c=view==='Originale'?src.canvas:result?.src===src?result.canvas:null;if(c)paint(display.current,c,mirror);else display.current.width=1;},[view,src,result,mirror]);
+ useEffect(()=>{const c=selecting||view==='Originale'?src.canvas:selected;if(c)paint(display.current,c,mirror);else display.current.width=1; if(!selecting&&view==='Overlay'&&selected){const g=display.current.getContext('2d');g.globalCompositeOperation='lighten';g.fillStyle='#008753';g.fillRect(0,0,c.width,c.height);g.globalCompositeOperation='multiply';g.save();if(mirror){g.translate(c.width,0);g.scale(-1,1);}g.drawImage(src.canvas,0,0);g.restore();g.globalCompositeOperation='source-over';}},[view,src,selected,mirror,selecting]);
  async function open(f){
   if(!f)return;const id=++serial.current;L(true);E('');const url=URL.createObjectURL(f);
   try{const im=new Image();im.src=url;await im.decode();if(id!==serial.current)return;
    const s=Math.min(1,2048/Math.max(im.width,im.height)),c=document.createElement('canvas');
    c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));
    const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);
-   setSrc({canvas:c,name:f.name});V('Stencil');
+   gesture.current=null;setRegions([]);select(false);setSrc({canvas:c,name:f.name});V('Stencil');
   }catch{if(id===serial.current)E('Foto illeggibile. Scegli un file JPG, PNG o WebP.');}
   finally{URL.revokeObjectURL(url);if(id===serial.current)L(false);}
  }
- function save(){if(!ready)return;const c=document.createElement('canvas');paint(c,result.canvas,mirror);c.toBlob(blob=>{if(!blob){E('Esportazione non riuscita.');return;}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=src.name.replace(/\.[^.]+$/,'')+'-stencil.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);});}
+ function save(){if(!ready)return;const c=document.createElement('canvas');paint(c,selected,mirror);c.toBlob(blob=>{if(!blob){E('Esportazione non riuscita.');return;}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=src.name.replace(/\.[^.]+$/,'')+'-stencil.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);});}
  const btn=(label,fn,props={})=>h('button',{onClick:fn,...props},label);
  const range=(label,value,fn,min,max)=>h('label',{className:'range'},h('span',null,label,h('output',null,value)),h('input',{type:'range',min,max,value,onChange:e=>fn(+e.target.value)}));
  return h(React.Fragment,null,
@@ -63,8 +112,9 @@ function App(){
  h('main',null,h('div',{className:'intro'},h('div',null,h('h1',null,'Studio stencil'),h('p',null,'Dalla fotografia al disegno da trasferire.')),btn('↑  Importa foto',()=>file.current.click(),{className:'dark'})),
  h('input',{ref:file,type:'file',accept:'image/*',hidden:true,onChange:e=>{open(e.target.files[0]);e.target.value='';}}),
  h('div',{className:'layout'},h('section',{className:'preview',onDragOver:e=>{e.preventDefault();G(true);},onDragLeave:()=>G(false),onDrop:e=>{e.preventDefault();G(false);open(e.dataTransfer.files[0]);}},
- h('div',{className:'bar'},h('b',null,'Anteprima'),h('div',{className:'tabs'},...['Originale','Stencil'].map(t=>btn(t,()=>V(t),{key:t,'aria-pressed':view===t})))),
- h('div',{className:'board'+(drag?' dragging':'')},h('canvas',{ref:display,'aria-label':'Anteprima '+view}),drag&&h('strong',null,'Rilascia la foto')),
+ h('div',{className:'bar'},h('b',null,'Anteprima'),h('div',{className:'tabs'},...['Originale','Overlay','Stencil'].map(t=>btn(t,()=>{select(false);V(t)},{key:t,'aria-pressed':!selecting&&view===t})))),
+ h('div',{className:'board'+(drag?' dragging':'')},h('canvas',{ref:display,'aria-label':'Anteprima '+view}),selecting&&h('canvas',{ref:overlay,width:src.canvas.width,height:src.canvas.height,className:'lasso',onPointerDown:begin,onPointerMove:move,onPointerUp:finish,onPointerCancel:cancel,onLostPointerCapture:cancel,'aria-label':'Disegna una zona sulla foto'}),drag&&h('strong',null,'Rilascia la foto')),
+ h('div',{className:'region-tools'},btn(selecting?'Fine selezione':'Seleziona a mano libera',()=>{gesture.current=null;select(!selecting);V('Stencil')},{'aria-pressed':selecting}),regions.length>0&&btn('Annulla ultima zona',()=>setRegions(regions.slice(0,-1))),regions.length>0&&btn('Immagine intera',()=>setRegions([])),selecting&&h('small',null,'Traccia il contorno con penna, dito o mouse. Puoi aggiungere più zone.')),
  h('footer',null,h('span',null,src.name),h('span',null,src.canvas.width+' × '+src.canvas.height+' px'))),
  h('aside',null,h('h2',null,'Impostazioni'),h('h3',null,'Metodo di generazione'),
  ...modes.map(([id,title,sub],i)=>btn(h(React.Fragment,null,h('i',null,['〰','≋','◐'][i]),h('span',null,h('b',null,title),h('small',null,sub)),h('em',null,mode===id?'●':'○')),()=>M(id),{key:id,className:'mode','aria-pressed':mode===id})),
