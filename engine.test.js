@@ -34,3 +34,12 @@ test('narrow dark stroke has a continuous centre line',()=>{
  const out=stencil(picture(x=>x===39?20:140),w,h);
  for(let y=5;y<h-5;y++)assert.equal(out[(y*w+39)*4],0);
 });
+
+test('segue il bordo quando il contrasto scende tra due tratti forti',()=>{
+ const photo=picture((x,y)=>x<40?130:130+Math.min(80,12+3*Math.max(0,Math.abs(y-40)-10)));
+ const out=stencil(photo,w,h);
+ for(let y=22;y<=58;y++){
+  const row=Array.from({length:5},(_,dx)=>out[4*(y*w+38+dx)]);
+  assert.ok(row.includes(0),'Bordo interrotto alla riga '+y);
+ }
+});

@@ -1,3 +1,48 @@
+// Recover short interruptions only when both ends face each other and
+// the source image supports a contour inside the gap.
+function connectEnds(ink, gray, magnitude, w, h, weak){
+ const limit=Math.max(4,Math.min(10,Math.round(Math.min(w,h)/125)));
+ const offsets=[-w-1,-w,-w+1,-1,1,w-1,w,w+1];
+ const ends=new Map();
+ for(let i=w+1;i<ink.length-w-1;i++){
+  if(!ink[i])continue;
+  let count=0,previous=i,tail=i;
+  for(const d of offsets)if(ink[i+d]){tail=i+d;count++;}
+  if(count!==1)continue;
+  for(let k=0;k<3;k++){
+   let next=-1;
+   for(const d of offsets){const j=tail+d;if(!ink[j]||j===previous)continue;
+    if(next!==-1){next=-1;break;} next=j;
+   }
+   if(next===-1)break;
+   previous=tail;tail=next;
+  }
+  const x=i%w-tail%w,y=Math.floor(i/w)-Math.floor(tail/w),len=Math.hypot(x,y);
+  if(len>=2)ends.set(i,[x/len,y/len]);
+ }
+ for(const [i,[tx,ty]] of ends){
+  const x=i%w,y=Math.floor(i/w);
+  let best=Infinity,target=-1;
+  for(let dy=-limit;dy<=limit;dy++)for(let dx=-limit;dx<=limit;dx++){
+   const distance=Math.hypot(dx,dy);
+   if(distance<2||distance>limit||distance>=best||(dx*tx+dy*ty)<.84*distance)continue;
+   const j=i+dy*w+dx,other=ends.get(j);
+   if(!other||dx*other[0]+dy*other[1]>-.84*distance||x+dx<1||x+dx>=w-1)continue;
+   const steps=Math.max(Math.abs(dx),Math.abs(dy));
+   let supported=0;
+   for(let k=1;k<steps;k++){
+    const p=(y+Math.round(dy*k/steps))*w+x+Math.round(dx*k/steps);
+    const normal=Math.round(dx/distance)*w-Math.round(dy/distance);
+    if(magnitude[p]>=weak*.35||Math.min(gray[p+2*normal],gray[p-2*normal])-gray[p]>2)supported++;
+   }
+   if(supported>=(steps-1)*.65){target=j;best=distance;}
+  }
+  if(target===-1)continue;
+  const dx=target%w-x,dy=Math.floor(target/w)-y,steps=Math.max(Math.abs(dx),Math.abs(dy));
+  for(let k=1;k<steps;k++)ink[(y+Math.round(dy*k/steps))*w+x+Math.round(dx*k/steps)]=1;
+  ends.delete(i);ends.delete(target);
+ }
+}
 // Separable binomial smoothing, Sobel gradients, non-maximum suppression
 // and hysteresis keep thin, connected marks at different contrast levels.
 export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
@@ -45,7 +90,7 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
  }
  const mask=new Uint8Array(n),stack=new Int32Array(n);
  let top=0;
- const strong=115-detail,weak=strong*.42;
+ const strong=115-detail,weak=strong*.24;
  for(let i=w+1;i<n-w-1;i++){
   const s=step[i],m=mag[i];
   if(m>=weak&&m>mag[i-s]&&m>=mag[i+s]){
@@ -81,6 +126,7 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
  }
  // Pair the opposite flanks of narrow dark strokes. Keep the valley
  // centre as a single mark; broad dark areas retain their boundary.
+ const normal=step;
  const ridge=new Uint8Array(n);
  for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++){
   const i=y*w+x, threshold=(17-detail*.08)/(1+2*Math.exp(-gray[i]/52));
@@ -88,11 +134,16 @@ export function stencil(rgba,w,h,{mode='line',detail=55,weight=1}={}){
    if(gray[i]>=gray[i-step]||gray[i]>gray[i+step])continue;
    if(Math.min(gray[i-3*step],gray[i+3*step])-gray[i]<threshold)continue;
    ridge[i]=1;
-   for(let k=-2;k<=2;k++){ink[i+k*step]=0;guide[i+k*step]=0;}
+   for(let k=-2;k<=2;k++){
+    const j=i+k*step;
+    if(k!==0 && normal[j]!==step)continue;
+    ink[j]=0;guide[j]=0;
+   }
    break;
   }
  }
  for(let i=0;i<n;i++)if(ridge[i])ink[i]=1;
+ connectEnds(ink,gray,mag,w,h,weak);
  // Remove isolated fragments before adding tonal dashes or stroke weight.
  const seen=new Uint8Array(n);
  const minimum=Math.max(3,Math.round(Math.min(w,h)*(110-detail)/1700));
